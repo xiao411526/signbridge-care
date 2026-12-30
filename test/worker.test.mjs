@@ -190,3 +190,61 @@ test("GET /samples/intake.mp4 serves embedded MP4 with Range support", async () 
   assert.equal(resRange.status, 206);
   assert.equal(resRange.headers.get("Content-Length"), "1024");
 });
+
+test("GET /favicon.ico returns 200 inline SVG icon", async () => {
+  const res = await handleRequest(new Request("https://example.com/favicon.ico"), ENV);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("Content-Type"), "image/svg+xml");
+  const svg = await res.text();
+  assert.match(svg, /<svg[^>]*>/);
+});
+
+test("GET /api/media rejects missing, non-HTTPS, non-allowlisted host, and invalid paths", async () => {
+  const cases = [
+    "https://example.com/api/media",
+    "https://example.com/api/media?url=not-a-url",
+    "https://example.com/api/media?url=" + encodeURIComponent("http://sign-speak-shared-tenancy-requests.s3.us-east-1.amazonaws.com/v1/outputs/file_1.mp4"),
+    "https://example.com/api/media?url=" + encodeURIComponent("https://evil.example.com/v1/outputs/file_1.mp4"),
+    "https://example.com/api/media?url=" + encodeURIComponent("https://sign-speak-shared-tenancy-requests.s3.us-east-1.amazonaws.com/v1/secrets/file_1.mp4"),
+    "https://example.com/api/media?url=" + encodeURIComponent("https://sign-speak-shared-tenancy-requests.s3.us-east-1.amazonaws.com/v1/outputs/file_1.txt"),
+  ];
+  for (const u of cases) {
+    const res = await handleRequest(new Request(u), ENV);
+    assert.equal(res.status, 400, "Expected 400 for " + u);
+  }
+});
+
+test("GET /api/media proxies allowlisted Sign-Speak S3 MP4 with video/mp4, Accept-Ranges, and Cache-Control", async () => {
+  const validS3 = "https://sign-speak-shared-tenancy-requests.s3.us-east-1.amazonaws.com/v1/outputs/file_abc123.mp4?X-Amz-Signature=deadbeef";
+  let seenUrl = "";
+  let seenRange = null;
+  const mockFetch = async (u, init) => {
+    seenUrl = u;
+    seenRange = init?.headers?.Range || null;
+    const body = new Uint8Array([0, 0, 0, 32, 102, 116, 121, 112]);
+    return new Response(body, {
+      status: seenRange ? 206 : 200,
+      headers: {
+        "Content-Type": "binary/octet-stream",
+        "Content-Length": String(body.byteLength),
+        ...(seenRange ? { "Content-Range": "bytes 0-7/8" } : {}),
+      },
+    });
+  };
+  const res = await handleRequest(
+    new Request("https://example.com/api/media?url=" + encodeURIComponent(validS3), {
+      headers: { Range: "bytes=0-7" },
+    }),
+    ENV,
+    mockFetch
+  );
+  assert.equal(seenUrl, validS3);
+  assert.equal(seenRange, "bytes=0-7");
+  assert.equal(res.status, 206);
+  assert.equal(res.headers.get("Content-Type"), "video/mp4");
+  assert.equal(res.headers.get("Accept-Ranges"), "bytes");
+  assert.match(res.headers.get("Cache-Control") || "", /max-age=/);
+  assert.equal(res.headers.get("Content-Range"), "bytes 0-7/8");
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  assert.equal(bytes.byteLength, 8);
+});

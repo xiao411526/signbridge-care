@@ -20,6 +20,34 @@ export const ALLOWED_AVATARS = [
   "v2-subject-3",
 ];
 export const ALLOWED_VOICES = ["default-female", "default-male"];
+export const ALLOWED_MEDIA_HOSTS = [
+  "sign-speak-shared-tenancy-requests.s3.us-east-1.amazonaws.com",
+];
+
+const FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d9488"/><path d="M26 14h12v12h12v12H38v12H26V38H14V26h12z" fill="#ffffff"/></svg>';
+
+export function validateAllowedMediaUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return { ok: false, error: "Missing 'url' query parameter." };
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { ok: false, error: "Invalid media URL." };
+  }
+  if (parsed.protocol !== "https:") {
+    return { ok: false, error: "Only HTTPS media URLs are allowed." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Credentials in media URL are not allowed." };
+  }
+  if (!ALLOWED_MEDIA_HOSTS.includes(parsed.hostname)) {
+    return { ok: false, error: "Media host is not in the Sign-Speak allowlist." };
+  }
+  if (!parsed.pathname.startsWith("/v1/outputs/") || !parsed.pathname.endsWith(".mp4")) {
+    return { ok: false, error: "Media path is not a valid Sign-Speak MP4 output." };
+  }
+  return { ok: true, url: parsed };
+}
 
 function decodeBase64ToBytes(b64) {
   const bin = atob(b64);
@@ -152,6 +180,18 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
     });
   }
 
+  // Favicon (inline SVG to prevent 404 console errors)
+  if (method === "GET" && pathname === "/favicon.ico") {
+    return new Response(FAVICON_SVG, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/svg+xml",
+        "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
   // Health endpoint
   if (method === "GET" && pathname === "/health") {
     return jsonResponse({
@@ -201,6 +241,45 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
         "Accept-Ranges": "bytes",
         "Cache-Control": "public, max-age=86400",
       }),
+    });
+  }
+
+  // Safe allowlisted Sign-Speak MP4 proxy (fixes S3 binary/octet-stream & CORS stalls)
+  if (method === "GET" && pathname === "/api/media") {
+    const check = validateAllowedMediaUrl(url.searchParams.get("url"));
+    if (!check.ok) {
+      return jsonResponse({ error: check.error }, 400);
+    }
+    const upstreamHeaders = {};
+    const range = request.headers.get("Range");
+    if (range) upstreamHeaders["Range"] = range;
+    let upstream;
+    try {
+      upstream = await fetchImpl(check.url.toString(), {
+        method: "GET",
+        headers: upstreamHeaders,
+      });
+    } catch {
+      return jsonResponse({ error: "Failed to fetch upstream Sign-Speak media." }, 502);
+    }
+    if (!upstream.ok && upstream.status !== 206) {
+      return jsonResponse(
+        { error: "Upstream media fetch failed (" + upstream.status + ")." },
+        upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502
+      );
+    }
+    const respHeaders = corsHeaders({
+      "Content-Type": "video/mp4",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "public, max-age=3600",
+    });
+    const contentLength = upstream.headers.get("Content-Length");
+    if (contentLength) respHeaders["Content-Length"] = contentLength;
+    const contentRange = upstream.headers.get("Content-Range");
+    if (contentRange) respHeaders["Content-Range"] = contentRange;
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: respHeaders,
     });
   }
 
