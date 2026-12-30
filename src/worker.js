@@ -406,8 +406,6 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
             slr: {
               model,
               fps: 15,
-              continuous: true,
-              eagerness,
             },
           },
         }, apiKey, fetchImpl);
