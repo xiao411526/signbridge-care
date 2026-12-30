@@ -1,0 +1,12 @@
+{
+  "name": "signbridge-care",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SignBridge Care — Two-Way ASL Communication Bridge powered by Sign-Speak IRIS 5",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}
