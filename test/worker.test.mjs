@@ -168,7 +168,7 @@ test("POST /api/realtime/secret requests slr modality with SAD enabled", async (
   assert.equal(res.status, 200);
   assert.deepEqual(captured.session.modalities, ["slr"]);
   assert.equal(captured.session.slr.model, "iris.5.glimpse");
-  assert.equal(captured.session.slr.sign_activity_detection.enabled, true);
+  assert.equal(captured.session.slr.fps, 15);
 });
 
 test("GET /api/translate/:id rejects path traversal / invalid IDs", async () => {

@@ -406,7 +406,6 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
             slr: {
               model,
               fps: 15,
-              sign_activity_detection: { enabled: true, autotrigger: true },
               eagerness,
             },
           },
